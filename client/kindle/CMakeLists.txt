@@ -46,6 +46,7 @@ target_compile_options(surf-kindle PRIVATE -Wall -Wextra -Wno-unused-parameter)
 if(SURF_HEADLESS)
     target_compile_definitions(surf-kindle PRIVATE SURF_HEADLESS=1)
 else()
+    target_compile_definitions(surf-kindle PRIVATE FBINK_FOR_KINDLE=1)
     target_include_directories(surf-kindle PRIVATE ${FBINK_INCLUDE_DIR})
     target_link_libraries(surf-kindle PRIVATE ${FBINK_LIBRARY})
 endif()
@@ -56,5 +57,7 @@ target_link_libraries(surf-kindle PRIVATE
     OpenSSL::Crypto
     PkgConfig::AVCODEC
     Threads::Threads
+    dl
+    rt
     m
 )
