@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<extension>
+  <information>
+    <name>Surf Browser (PW5)</name>
+    <version>0.1.0</version>
+    <author>Surf PW5</author>
+    <id>surf-pw5</id>
+  </information>
+  <menus>
+    <menu type="json" dynamic="true">menu.json</menu>
+  </menus>
+</extension>

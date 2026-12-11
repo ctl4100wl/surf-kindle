@@ -1,0 +1,76 @@
+# Self-contained ARMHF cross-compilation container for Kindle Paperwhite 5 (5.19.x)
+# Builds:
+#   1) FBInk static library (Kindle target)
+#   2) Minimal H.264-only static FFmpeg (libavcodec + libavutil with NEON)
+#   3) Static OpenSSL 3.x (or system armhf OpenSSL)
+#   4) surf-kindle binary + ready-to-copy Kindle /mnt/us/ release zip
+#
+# Usage:
+#   docker build -f Dockerfile.kindle-armhf -o out .
+
+FROM debian:bookworm-slim AS builder
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN dpkg --add-architecture armhf && \
+    apt-get update && apt-get install -y --no-install-recommends \
+      build-essential cmake pkg-config git ca-certificates zip \
+      gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf \
+      libssl-dev:armhf zlib1g-dev:armhf \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV SYSROOT=/opt/kindle-sysroot
+RUN mkdir -p ${SYSROOT}/include ${SYSROOT}/lib
+
+# 1. Build FBInk static library for Kindle (armhf, Cortex-A53)
+WORKDIR /src
+RUN git clone --depth 1 https://github.com/NiLuJe/FBInk.git && \
+    cd FBInk && \
+    make CC=arm-linux-gnueabihf-gcc AR=arm-linux-gnueabihf-ar \
+         KINDLE=1 STATIC=1 RELEASE=1 \
+         CFLAGS="-mcpu=cortex-a53 -mfpu=neon-fp-armv8 -mfloat-abi=hard -O3" \
+         staticlib && \
+    cp fbink.h ${SYSROOT}/include/ && \
+    cp Release/libfbink.a ${SYSROOT}/lib/
+
+# 2. Build ultra-slim H.264-only FFmpeg (libavcodec + libavutil) with ARM NEON
+RUN git clone --depth 1 --branch n6.1.2 https://git.ffmpeg.org/ffmpeg.git && \
+    cd ffmpeg && \
+    ./configure \
+      --prefix=${SYSROOT} \
+      --enable-cross-compile \
+      --cross-prefix=arm-linux-gnueabihf- \
+      --arch=arm --cpu=cortex-a53 --target-os=linux \
+      --extra-cflags="-mcpu=cortex-a53 -mfpu=neon-fp-armv8 -mfloat-abi=hard -O3" \
+      --enable-neon --enable-static --disable-shared \
+      --disable-programs --disable-doc --disable-everything \
+      --enable-decoder=h264 --enable-parser=h264 --enable-pthreads \
+      --disable-avdevice --disable-avformat --disable-swscale \
+      --disable-swresample --disable-avfilter --disable-network && \
+    make -j"$(nproc)" && make install
+
+# 3. Build surf-kindle-pw5
+WORKDIR /app
+COPY . /app
+
+ENV PKG_CONFIG_PATH=${SYSROOT}/lib/pkgconfig:/usr/lib/arm-linux-gnueabihf/pkgconfig
+RUN cmake -B build \
+      -DCMAKE_TOOLCHAIN_FILE=cmake/kindle-armhf.cmake \
+      -DFBINK_INCLUDE_DIR=${SYSROOT}/include \
+      -DFBINK_LIBRARY=${SYSROOT}/lib/libfbink.a \
+      -DOPENSSL_ROOT_DIR=/usr \
+      -DCMAKE_BUILD_TYPE=Release && \
+    cmake --build build -j"$(nproc)" && \
+    arm-linux-gnueabihf-strip build/surf-kindle
+
+# 4. Assemble ready-to-copy Kindle /mnt/us/ package
+RUN mkdir -p /dist/documents /dist/extensions/surf/bin /dist/extensions/surf/lib && \
+    cp -r packaging/kindle/documents/* /dist/documents/ && \
+    cp -r packaging/kindle/extensions/surf/* /dist/extensions/surf/ && \
+    cp build/surf-kindle /dist/extensions/surf/bin/surf-kindle && \
+    cp /usr/lib/arm-linux-gnueabihf/libssl.so.3 /dist/extensions/surf/lib/ && \
+    cp /usr/lib/arm-linux-gnueabihf/libcrypto.so.3 /dist/extensions/surf/lib/ && \
+    chmod +x /dist/documents/*.sh /dist/extensions/surf/start.sh /dist/extensions/surf/bin/surf-kindle && \
+    cd /dist && zip -r /surf-kindle-pw5-5.19.zip documents extensions
+
+FROM scratch AS export
+COPY --from=builder /surf-kindle-pw5-5.19.zip /
