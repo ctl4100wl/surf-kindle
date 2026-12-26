@@ -64,7 +64,77 @@ typedef struct app_ctx {
 
     pthread_t net_thread;
     bool net_thread_started;
+    bool pair_in_flight;
 } app_ctx_t;
+
+static void trim_ws(char *s) {
+    if (!s) return;
+    size_t len = strlen(s);
+    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r' || s[len - 1] == '\n')) {
+        s[--len] = '\0';
+    }
+    char *p = s;
+    while (*p == ' ' || *p == '\t') p++;
+    if (p != s) memmove(s, p, strlen(p) + 1);
+}
+
+static void *pair_worker_main(void *arg) {
+    app_ctx_t *app = (app_ctx_t *)arg;
+    char host[256], port_str[16], code[16], dev_name[128];
+
+    pthread_mutex_lock(&app->state_mu);
+    snprintf(host, sizeof(host), "%s", app->ui.pair_host_buf);
+    snprintf(port_str, sizeof(port_str), "%s", app->ui.pair_port_buf);
+    snprintf(code, sizeof(code), "%s", app->ui.pair_code_buf);
+    snprintf(dev_name, sizeof(dev_name), "%s", app->cfg.device_name);
+    pthread_mutex_unlock(&app->state_mu);
+
+    trim_ws(host);
+    trim_ws(port_str);
+    trim_ws(code);
+
+    uint16_t port = (uint16_t)strtol(port_str, NULL, 10);
+    if (port == 0) port = 18080;
+
+    char err[256] = {0};
+    surf_server_info_t info;
+    if (!surf_net_probe_server(host, port, &info, err, sizeof(err))) {
+        pthread_mutex_lock(&app->state_mu);
+        snprintf(app->ui.status_banner, sizeof(app->ui.status_banner), "%s", err);
+        app->ui.dirty = true;
+        app->ui.needs_full_refresh = true;
+        app->pair_in_flight = false;
+        pthread_mutex_unlock(&app->state_mu);
+        return NULL;
+    }
+
+    surf_pair_pending_t pending;
+    if (!surf_net_pair_request(host, port, info.server_id, dev_name, app->key,
+                               code, &pending, err, sizeof(err))) {
+        pthread_mutex_lock(&app->state_mu);
+        snprintf(app->ui.status_banner, sizeof(app->ui.status_banner), "%s", err);
+        app->ui.dirty = true;
+        app->ui.needs_full_refresh = true;
+        app->pair_in_flight = false;
+        pthread_mutex_unlock(&app->state_mu);
+        return NULL;
+    }
+
+    snprintf(pending.server_name, sizeof(pending.server_name), "%s", info.name);
+
+    pthread_mutex_lock(&app->state_mu);
+    snprintf(app->ui.pair_host_buf, sizeof(app->ui.pair_host_buf), "%s", host);
+    snprintf(app->ui.pair_port_buf, sizeof(app->ui.pair_port_buf), "%u", (unsigned)port);
+    app->pending_pair = pending;
+    snprintf(app->ui.pair_phrase, sizeof(app->ui.pair_phrase), "%s", pending.phrase);
+    app->ui.pairing_confirm_step = true;
+    app->ui.status_banner[0] = '\0';
+    app->ui.dirty = true;
+    app->ui.needs_full_refresh = true;
+    app->pair_in_flight = false;
+    pthread_mutex_unlock(&app->state_mu);
+    return NULL;
+}
 
 static bool send_command(app_ctx_t *app, const surf_protocol_command_t *cmd) {
     char buf[4096];
@@ -154,9 +224,11 @@ static void *net_thread_main(void *arg) {
         surf_auth_session_t sess;
         if (!surf_net_authenticate(&cfg_copy, app->key, &sess, err, sizeof(err))) {
             pthread_mutex_lock(&app->state_mu);
-            snprintf(app->ui.status_banner, sizeof(app->ui.status_banner), "%s", err);
+            if (!app->ui.pairing_open) {
+                snprintf(app->ui.status_banner, sizeof(app->ui.status_banner), "%s", err);
+                app->ui.dirty = true;
+            }
             app->ui.connected = false;
-            app->ui.dirty = true;
             pthread_mutex_unlock(&app->state_mu);
 
             uint8_t att = 0;
@@ -169,9 +241,11 @@ static void *net_thread_main(void *arg) {
         surf_ws_t *ws = surf_ws_connect(&cfg_copy, &sess, err, sizeof(err));
         if (!ws) {
             pthread_mutex_lock(&app->state_mu);
-            snprintf(app->ui.status_banner, sizeof(app->ui.status_banner), "%s", err);
+            if (!app->ui.pairing_open) {
+                snprintf(app->ui.status_banner, sizeof(app->ui.status_banner), "%s", err);
+                app->ui.dirty = true;
+            }
             app->ui.connected = false;
-            app->ui.dirty = true;
             pthread_mutex_unlock(&app->state_mu);
             usleep(1500000);
             continue;
@@ -307,7 +381,7 @@ static void handle_chrome_action(app_ctx_t *app, const chrome_action_t *act) {
             surf_protocol_command_t cmd;
             memset(&cmd, 0, sizeof(cmd));
             cmd.kind = SURF_PROTOCOL_COMMAND_TAB;
-            cmd.data.tab.action = surf_string_from_cstr("switch");
+            cmd.data.tab.action = surf_string_from_cstr("select");
             cmd.data.tab.id = act->tab_id;
             send_command(app, &cmd);
             break;
@@ -406,30 +480,22 @@ static void handle_chrome_action(app_ctx_t *app, const chrome_action_t *act) {
             break;
         }
         case CHROME_ACT_PAIR_START: {
-            char err[256] = {0};
-            uint16_t port = (uint16_t)strtol(app->ui.pair_port_buf, NULL, 10);
-            if (port == 0) port = 18080;
-            surf_server_info_t info;
-            if (!surf_net_probe_server(app->ui.pair_host_buf, port, &info, err, sizeof(err))) {
-                snprintf(app->ui.status_banner, sizeof(app->ui.status_banner), "%s", err);
+            pthread_mutex_lock(&app->state_mu);
+            if (!app->pair_in_flight) {
+                app->pair_in_flight = true;
+                snprintf(app->ui.status_banner, sizeof(app->ui.status_banner),
+                         "Connecting to %s...", app->ui.pair_host_buf);
                 app->ui.dirty = true;
-                break;
+                pthread_t pt;
+                if (pthread_create(&pt, NULL, pair_worker_main, app) == 0) {
+                    pthread_detach(pt);
+                } else {
+                    app->pair_in_flight = false;
+                    snprintf(app->ui.status_banner, sizeof(app->ui.status_banner),
+                             "Failed to start pairing thread");
+                }
             }
-            if (!surf_net_pair_request(app->ui.pair_host_buf, port, info.server_id,
-                                       app->cfg.device_name, app->key,
-                                       app->ui.pair_code_buf, &app->pending_pair,
-                                       err, sizeof(err))) {
-                snprintf(app->ui.status_banner, sizeof(app->ui.status_banner), "%s", err);
-                app->ui.dirty = true;
-                break;
-            }
-            snprintf(app->pending_pair.server_name, sizeof(app->pending_pair.server_name),
-                     "%s", info.name);
-            snprintf(app->ui.pair_phrase, sizeof(app->ui.pair_phrase),
-                     "%s", app->pending_pair.phrase);
-            app->ui.pairing_confirm_step = true;
-            app->ui.status_banner[0] = '\0';
-            app->ui.dirty = true;
+            pthread_mutex_unlock(&app->state_mu);
             break;
         }
         case CHROME_ACT_PAIR_CONFIRM: {

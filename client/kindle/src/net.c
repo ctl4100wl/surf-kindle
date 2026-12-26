@@ -2,6 +2,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -10,6 +11,7 @@
 #include <openssl/sha.h>
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,13 +46,16 @@ static void set_err(char *buf, size_t cap, const char *msg) {
 static int tcp_connect_timeout(const char *host, uint16_t port, int timeout_sec) {
     struct addrinfo hints, *res = NULL;
     memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_UNSPEC;
+    hints.ai_family = AF_INET; /* Prefer IPv4 LAN on Kindle PW5 to avoid slow IPv6 timeouts */
     hints.ai_socktype = SOCK_STREAM;
 
     char port_str[16];
     snprintf(port_str, sizeof(port_str), "%u", (unsigned)port);
     if (getaddrinfo(host, port_str, &hints, &res) != 0 || !res) {
-        return -1;
+        hints.ai_family = AF_UNSPEC;
+        if (getaddrinfo(host, port_str, &hints, &res) != 0 || !res) {
+            return -1;
+        }
     }
 
     int fd = -1;
@@ -58,16 +63,34 @@ static int tcp_connect_timeout(const char *host, uint16_t port, int timeout_sec)
         fd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
         if (fd < 0) continue;
 
-        struct timeval tv;
-        tv.tv_sec = timeout_sec;
-        tv.tv_usec = 0;
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        int flags = fcntl(fd, F_GETFL, 0);
+        if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 
-        int one = 1;
-        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+        int rc = connect(fd, p->ai_addr, p->ai_addrlen);
+        if (rc < 0 && errno == EINPROGRESS) {
+            struct pollfd pfd;
+            pfd.fd = fd;
+            pfd.events = POLLOUT;
+            pfd.revents = 0;
+            int pr = poll(&pfd, 1, timeout_sec * 1000);
+            int so_err = 0;
+            socklen_t slen = sizeof(so_err);
+            if (pr > 0 && getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &slen) == 0 && so_err == 0) {
+                rc = 0;
+            } else {
+                rc = -1;
+            }
+        }
 
-        if (connect(fd, p->ai_addr, p->ai_addrlen) == 0) {
+        if (rc == 0) {
+            if (flags >= 0) fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+            struct timeval tv;
+            tv.tv_sec = timeout_sec;
+            tv.tv_usec = 0;
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+            int one = 1;
+            setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
             break;
         }
         close(fd);
@@ -279,7 +302,7 @@ static bool https_request(const char *host, uint16_t port,
                           http_resp_t *out, char *err_buf, size_t err_cap) {
     memset(out, 0, sizeof(*out));
     tls_conn_t c;
-    if (!tls_open(&c, host, port, expected_fp, 8, err_buf, err_cap)) {
+    if (!tls_open(&c, host, port, expected_fp, 4, err_buf, err_cap)) {
         return false;
     }
     snprintf(out->peer_fp, sizeof(out->peer_fp), "%s", c.peer_fp);
