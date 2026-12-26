@@ -9,7 +9,8 @@ typedef enum surf_refresh_kind {
     SURF_REFRESH_FAST        = 0,  /* WFM_A2: rapid, non-flashing (scrolling, video) */
     SURF_REFRESH_FAST_DITHER = 1,  /* WFM_A2 + Bayer 4x4 halftone dithering (YouTube/video) */
     SURF_REFRESH_QUALITY     = 2,  /* WFM_GC16 partial: crisp 16-level grayscale */
-    SURF_REFRESH_FULL        = 3   /* WFM_GC16 flashing: full de-ghosting sweep */
+    SURF_REFRESH_REAGL       = 3,  /* Lab126 Regal (WFM_REAGL): 16-level crispness without black flash */
+    SURF_REFRESH_FULL        = 4   /* WFM_GC16 flashing: full de-ghosting sweep */
 } surf_refresh_kind_t;
 
 typedef struct surf_display surf_display_t;

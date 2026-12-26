@@ -369,6 +369,10 @@ bool surf_disp_commit(surf_display_t *disp, surf_refresh_kind_t kind) {
     if (kind == SURF_REFRESH_FAST || kind == SURF_REFRESH_FAST_DITHER) {
         cfg.wfm_mode = WFM_A2;
         cfg.is_flashing = false;
+    } else if (kind == SURF_REFRESH_REAGL) {
+        /* Lab126 Regal EPDC algorithm: 16-level crispness with minimal ghosting & NO black flash */
+        cfg.wfm_mode = WFM_REAGL;
+        cfg.is_flashing = false;
     } else if (kind == SURF_REFRESH_FULL) {
         cfg.wfm_mode = WFM_GC16;
         cfg.is_flashing = true;

@@ -786,7 +786,9 @@ int main(int argc, char **argv) {
             last_yt_flash_ms = now;
             need_settle_gc16 = false;
         } else if (ui_tapped || ui_dirty) {
-            if (surf_disp_commit(app.disp, SURF_REFRESH_FULL)) {
+            /* Keystrokes & toolbar updates use Lab126 REAGL (crisp, zero black flash);
+             * major overlay transitions already set ui_full_req above. */
+            if (surf_disp_commit(app.disp, SURF_REFRESH_REAGL)) {
                 last_commit_ms = now;
                 need_settle_gc16 = false;
             }
@@ -818,21 +820,31 @@ int main(int argc, char **argv) {
                     pthread_mutex_unlock(&app.state_mu);
                 }
             } else if (dmode == SURF_DISPLAY_CRISP) {
-                if (since_commit >= 220u && surf_disp_commit(app.disp, SURF_REFRESH_FULL)) {
-                    last_commit_ms = now;
-                    last_video_change_ms = now;
-                    need_settle_gc16 = false;
-                    pthread_mutex_lock(&app.state_mu);
-                    surf_core_present_frame(app.core, cur_conn_gen,
-                                            meta.encoder_generation, meta.source_sequence);
-                    pthread_mutex_unlock(&app.state_mu);
+                /* Crisp 300 PPI: use Lab126 Regal (WFM_REAGL) for zero-flash crispness,
+                 * and only do a full flashing GC16 sweep every N updates to clear deep ghosting. */
+                if (since_commit >= 180u) {
+                    surf_refresh_kind_t rk = SURF_REFRESH_REAGL;
+                    quality_commits++;
+                    if (quality_commits >= cfg_snap.full_refresh_every) {
+                        rk = SURF_REFRESH_FULL;
+                        quality_commits = 0;
+                    }
+                    if (surf_disp_commit(app.disp, rk)) {
+                        last_commit_ms = now;
+                        last_video_change_ms = now;
+                        need_settle_gc16 = false;
+                        pthread_mutex_lock(&app.state_mu);
+                        surf_core_present_frame(app.core, cur_conn_gen,
+                                                meta.encoder_generation, meta.source_sequence);
+                        pthread_mutex_unlock(&app.state_mu);
+                    }
                 }
             } else {
                 /* Fast 2x Browse Mode */
                 uint64_t min_interval = actively_moving ? 80u : 160u;
                 if (since_commit >= min_interval) {
-                    surf_refresh_kind_t rk = actively_moving ? fast_rk : SURF_REFRESH_QUALITY;
-                    if (rk == SURF_REFRESH_QUALITY) {
+                    surf_refresh_kind_t rk = actively_moving ? fast_rk : SURF_REFRESH_REAGL;
+                    if (rk == SURF_REFRESH_REAGL) {
                         quality_commits++;
                         if (quality_commits >= cfg_snap.full_refresh_every) {
                             rk = SURF_REFRESH_FULL;
@@ -852,10 +864,10 @@ int main(int argc, char **argv) {
             }
         } else if (need_settle_gc16 && !overlay_open && !actively_moving &&
                    (now - last_video_change_ms) >= 500u) {
-            /* Everything is still: upgrade dithered A2 viewport to crisp 16-level GC16! */
+            /* Everything is still: upgrade dithered A2 viewport using Lab126 Regal (no black flash!) */
             need_settle_gc16 = false;
             surf_disp_invalidate_rect(app.disp, vx, vy, vw, vh);
-            surf_disp_commit(app.disp, SURF_REFRESH_FULL);
+            surf_disp_commit(app.disp, SURF_REFRESH_REAGL);
             last_commit_ms = now;
             last_yt_flash_ms = now;
         }

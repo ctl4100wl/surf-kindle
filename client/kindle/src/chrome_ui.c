@@ -457,8 +457,8 @@ static void draw_refresh_popup(const chrome_ui_state_t *ui, surf_display_t *d,
         "YouTube / Video (A2 Max)"
     };
     const char *subs[3] = {
-        "618x760 A2 scroll + GC16 settle when still",
-        "1236x1520 native, flashes GC16 every change",
+        "618x760 A2 scroll + REAGL settle when still",
+        "1236x1520 native, Lab126 Regal (no-flash)",
         "Zero-throttle A2 FPS + periodic flash + settle"
     };
 
