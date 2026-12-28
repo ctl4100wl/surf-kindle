@@ -16,6 +16,9 @@ fi
 # Keep Wi-Fi awake while browsing
 lipc-set-prop com.lab126.powerd preventScreenSaver 1 >/dev/null 2>&1 || true
 
+# Expose Kindle's built-in Xorg display for svkbd-mobile-intl
+export DISPLAY=:0
+
 # Pause Kindle UI drawing while Surf owns the framebuffer + EVIOCGRAB touch
 killall -STOP cvm >/dev/null 2>&1 || true
 

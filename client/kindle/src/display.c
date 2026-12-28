@@ -297,10 +297,14 @@ void surf_disp_blit_y8(surf_display_t *disp,
 }
 
 bool surf_disp_commit(surf_display_t *disp, surf_refresh_kind_t kind) {
+    return disp ? surf_disp_commit_clipped(disp, kind, disp->height) : false;
+}
+
+bool surf_disp_commit_clipped(surf_display_t *disp, surf_refresh_kind_t kind, int max_y_limit) {
     if (!disp || !disp->curr || !disp->prev) return false;
 
     const int w = disp->width;
-    const int h = disp->height;
+    const int h = (max_y_limit > 0 && max_y_limit < disp->height) ? max_y_limit : disp->height;
     int min_x = w, min_y = h, max_x = -1, max_y = -1;
 
     /* Fast row-level memcmp + byte-level bounds scan */

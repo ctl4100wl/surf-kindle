@@ -33,7 +33,7 @@ function walkFiles(dir, base = dir) {
       const data = fs.readFileSync(full);
       const sha256 = crypto.createHash("sha256").update(data).digest("hex");
       const stat = fs.statSync(full);
-      const isExec = rel.endsWith(".sh") || rel.endsWith("/surf-kindle") ? 1 : 0;
+      const isExec = rel.endsWith(".sh") || rel.includes("/bin/") ? 1 : 0;
       results.push({
         path: rel,
         size: stat.size,

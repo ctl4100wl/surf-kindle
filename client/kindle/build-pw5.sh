@@ -132,10 +132,20 @@ arm-kindlehf-linux-gnueabihf-gcc \
 
 arm-kindlehf-linux-gnueabihf-strip "${SCRIPT_DIR}/build-pw5/surf-kindle"
 
-# 6. Verify ELF target & max glibc symbol
-echo "==> Verifying ELF binary..."
+# 5b. Package prebuilt svkbd-mobile-intl (if present in build cache; built against PW5 X11 libs)
+if [ -f "${BUILD_CACHE}/svkbd/svkbd-mobile-intl" ]; then
+    cp "${BUILD_CACHE}/svkbd/svkbd-mobile-intl" "${SCRIPT_DIR}/build-pw5/svkbd-mobile-intl"
+    arm-kindlehf-linux-gnueabihf-strip "${SCRIPT_DIR}/build-pw5/svkbd-mobile-intl"
+fi
+
+# 6. Verify ELF binaries & max glibc symbols
+echo "==> Verifying ELF binaries..."
 arm-kindlehf-linux-gnueabihf-readelf -h "${SCRIPT_DIR}/build-pw5/surf-kindle" | grep -E 'Class:|Machine:|Flags:'
-echo "    Max GLIBC: $(arm-kindlehf-linux-gnueabihf-readelf -V "${SCRIPT_DIR}/build-pw5/surf-kindle" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -n 1)"
+echo "    surf-kindle max GLIBC: $(arm-kindlehf-linux-gnueabihf-readelf -V "${SCRIPT_DIR}/build-pw5/surf-kindle" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -n 1)"
+if [ -f "${SCRIPT_DIR}/build-pw5/svkbd-mobile-intl" ]; then
+    arm-kindlehf-linux-gnueabihf-readelf -h "${SCRIPT_DIR}/build-pw5/svkbd-mobile-intl" | grep -E 'Class:|Machine:|Flags:'
+    echo "    svkbd-mobile-intl max GLIBC: $(arm-kindlehf-linux-gnueabihf-readelf -V "${SCRIPT_DIR}/build-pw5/svkbd-mobile-intl" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -n 1)"
+fi
 
 # 7. Assemble ready-to-copy Kindle /mnt/us/ release tree + zip
 echo "==> Packaging Kindle release..."
@@ -145,9 +155,12 @@ mkdir -p "${OUT_ROOT}/documents" "${OUT_ROOT}/extensions/surf/bin" "${OUT_ROOT}/
 cp -r "${SCRIPT_DIR}/packaging/kindle/documents/"* "${OUT_ROOT}/documents/"
 cp -r "${SCRIPT_DIR}/packaging/kindle/extensions/surf/"* "${OUT_ROOT}/extensions/surf/"
 cp "${SCRIPT_DIR}/build-pw5/surf-kindle" "${OUT_ROOT}/extensions/surf/bin/surf-kindle"
+if [ -f "${SCRIPT_DIR}/build-pw5/svkbd-mobile-intl" ]; then
+    cp "${SCRIPT_DIR}/build-pw5/svkbd-mobile-intl" "${OUT_ROOT}/extensions/surf/bin/svkbd-mobile-intl"
+fi
 chmod 755 "${OUT_ROOT}/documents/"*.sh \
           "${OUT_ROOT}/extensions/surf/"*.sh \
-          "${OUT_ROOT}/extensions/surf/bin/surf-kindle"
+          "${OUT_ROOT}/extensions/surf/bin/"*
 
 python3 -c "
 import zipfile, pathlib

@@ -73,7 +73,7 @@ while IFS='|' read -r REMOTE_SHA IS_EXEC REL_PATH; do
     if fetch_url "${BASE_URL}/files/${ENC_PATH}" "${TMP_FILE}"; then
         GOT_SHA="$(sha256sum "${TMP_FILE}" 2>/dev/null | awk '{print $1}')"
         if [ "${GOT_SHA}" = "${REMOTE_SHA}" ]; then
-            if [ "${IS_EXEC}" = "1" ]; then
+            if [ "${IS_EXEC}" = "1" ] || echo "${REL_PATH}" | grep -q '/bin/'; then
                 chmod 755 "${TMP_FILE}"
             fi
             mv -f "${TMP_FILE}" "${DST}"

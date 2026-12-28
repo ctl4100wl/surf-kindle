@@ -122,6 +122,22 @@ surf_input_t *surf_input_open(int screen_w, int screen_h, bool grab_exclusive) {
     return inp;
 }
 
+void surf_input_set_grab(surf_input_t *inp, bool grab) {
+    if (!inp || inp->fd < 0) return;
+#ifndef SURF_HEADLESS
+    if (grab && !inp->grabbed) {
+        if (ioctl(inp->fd, EVIOCGRAB, (void *)1) == 0) {
+            inp->grabbed = true;
+        }
+    } else if (!grab && inp->grabbed) {
+        ioctl(inp->fd, EVIOCGRAB, (void *)0);
+        inp->grabbed = false;
+    }
+#else
+    (void)grab;
+#endif
+}
+
 void surf_input_close(surf_input_t *inp) {
     if (!inp) return;
     if (inp->fd >= 0) {

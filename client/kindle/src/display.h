@@ -44,11 +44,15 @@ void surf_disp_blit_y8(surf_display_t *disp,
 
 /*
  * Smart E-Ink Commit:
- * Compares curr_fb vs prev_fb using 64-bit word scan to find the exact dirty rect.
+ * Compares curr_fb vs prev_fb using row-level memcmp to find the exact dirty rect.
  * Pushes only the dirty region to FBInk with the requested waveform mode.
  * Returns true if any pixels changed and an EPDC refresh was issued.
+ *
+ * surf_disp_commit_clipped() restricts scanning/flushing to rows y < max_y so
+ * an X11 overlay (such as svkbd docked at the bottom) is never overwritten.
  */
 bool surf_disp_commit(surf_display_t *disp, surf_refresh_kind_t kind);
+bool surf_disp_commit_clipped(surf_display_t *disp, surf_refresh_kind_t kind, int max_y);
 
 /* Invalidate prev buffer in a rect so the next commit refreshes it (e.g. A2 -> GC16 settle). */
 void surf_disp_invalidate_rect(surf_display_t *disp, int x, int y, int w, int h);

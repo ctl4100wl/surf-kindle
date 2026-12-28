@@ -5,6 +5,7 @@
 #include "display.h"
 #include "input.h"
 #include "net.h"
+#include "svkbd_bridge.h"
 
 #include "surf/core.h"
 #include "surf/frame.h"
@@ -46,6 +47,7 @@ typedef struct app_ctx {
     surf_display_t *disp;
     surf_input_t *inp;
     surf_decoder_t *dec;
+    svkbd_bridge_t *svkbd;
 
     surf_core_t *core;
     void *proto_mem;
@@ -611,6 +613,138 @@ static void forward_viewport_touch(app_ctx_t *app, const surf_touch_event_t *ev)
     send_command(app, &cmd);
 }
 
+static void utf8_append(char *buf, size_t cap, const char *s) {
+    size_t len = strlen(buf);
+    size_t slen = strlen(s);
+    if (len + slen + 1 < cap) {
+        memcpy(buf + len, s, slen + 1);
+    }
+}
+
+static void utf8_pop_char(char *buf) {
+    size_t len = strlen(buf);
+    if (len == 0) return;
+    /* Step back over UTF-8 continuation bytes (10xxxxxx) */
+    while (len > 0 && (((unsigned char)buf[len - 1]) & 0xC0) == 0x80) {
+        len--;
+    }
+    if (len > 0) len--;
+    buf[len] = '\0';
+}
+
+static void send_named_key(app_ctx_t *app, const char *name) {
+    const char *key = name;
+    const char *code = name;
+    int32_t key_code = 0;
+
+    if (strcmp(name, "BackSpace") == 0)   { key = "Backspace";  code = "Backspace";  key_code = 8;  }
+    else if (strcmp(name, "Return") == 0) { key = "Enter";      code = "Enter";      key_code = 13; }
+    else if (strcmp(name, "Tab") == 0)    { key = "Tab";        code = "Tab";        key_code = 9;  }
+    else if (strcmp(name, "Escape") == 0) { key = "Escape";     code = "Escape";     key_code = 27; }
+    else if (strcmp(name, "Left") == 0)   { key = "ArrowLeft";  code = "ArrowLeft";  key_code = 37; }
+    else if (strcmp(name, "Up") == 0)     { key = "ArrowUp";    code = "ArrowUp";    key_code = 38; }
+    else if (strcmp(name, "Right") == 0)  { key = "ArrowRight"; code = "ArrowRight"; key_code = 39; }
+    else if (strcmp(name, "Down") == 0)   { key = "ArrowDown";  code = "ArrowDown";  key_code = 40; }
+    else return;
+
+    surf_protocol_command_t cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.kind = SURF_PROTOCOL_COMMAND_KEY;
+    cmd.data.key.down = 1;
+    cmd.data.key.key = surf_string_from_cstr(key);
+    cmd.data.key.code = surf_string_from_cstr(code);
+    cmd.data.key.key_code = key_code;
+    send_command(app, &cmd);
+    cmd.data.key.down = 0;
+    send_command(app, &cmd);
+}
+
+static void handle_svkbd_event(app_ctx_t *app, const svkbd_event_t *ev) {
+    if (ev->kind == SVKBD_EV_CLOSED) {
+        pthread_mutex_lock(&app->state_mu);
+        if (app->ui.kb_target != KB_TARGET_NONE) {
+            app->ui.kb_target = KB_TARGET_NONE;
+            app->ui.dirty = true;
+            app->ui.needs_full_refresh = true;
+        }
+        pthread_mutex_unlock(&app->state_mu);
+        return;
+    }
+
+    pthread_mutex_lock(&app->state_mu);
+    chrome_kb_target_t tgt = app->ui.kb_target;
+    if (tgt == KB_TARGET_PAGE) {
+        pthread_mutex_unlock(&app->state_mu);
+        if (ev->kind == SVKBD_EV_TEXT) {
+            surf_protocol_command_t cmd;
+            memset(&cmd, 0, sizeof(cmd));
+            cmd.kind = SURF_PROTOCOL_COMMAND_PASTE;
+            cmd.data.text.text = surf_string_from_cstr(ev->value);
+            send_command(app, &cmd);
+        } else if (ev->kind == SVKBD_EV_KEY) {
+            send_named_key(app, ev->value);
+        }
+        return;
+    }
+
+    char *dst = NULL;
+    size_t dst_cap = 0;
+    if (tgt == KB_TARGET_OMNIBOX)        { dst = app->ui.omnibox_buf;   dst_cap = sizeof(app->ui.omnibox_buf); }
+    else if (tgt == KB_TARGET_PAIR_HOST) { dst = app->ui.pair_host_buf; dst_cap = sizeof(app->ui.pair_host_buf); }
+    else if (tgt == KB_TARGET_PAIR_PORT) { dst = app->ui.pair_port_buf; dst_cap = sizeof(app->ui.pair_port_buf); }
+    else if (tgt == KB_TARGET_PAIR_CODE) { dst = app->ui.pair_code_buf; dst_cap = sizeof(app->ui.pair_code_buf); }
+
+    if (dst) {
+        if (ev->kind == SVKBD_EV_TEXT) {
+            utf8_append(dst, dst_cap, ev->value);
+            app->ui.dirty = true;
+        } else if (ev->kind == SVKBD_EV_KEY) {
+            if (strcmp(ev->value, "BackSpace") == 0) {
+                utf8_pop_char(dst);
+                app->ui.dirty = true;
+            } else if (strcmp(ev->value, "Return") == 0) {
+                if (tgt == KB_TARGET_OMNIBOX) {
+                    char url[512];
+                    snprintf(url, sizeof(url), "%s", app->ui.omnibox_buf);
+                    app->ui.kb_target = KB_TARGET_NONE;
+                    app->ui.dirty = true;
+                    app->ui.needs_full_refresh = true;
+                    pthread_mutex_unlock(&app->state_mu);
+                    surf_protocol_command_t cmd;
+                    memset(&cmd, 0, sizeof(cmd));
+                    cmd.kind = SURF_PROTOCOL_COMMAND_NAVIGATE;
+                    cmd.data.url.url = surf_string_from_cstr(url);
+                    send_command(app, &cmd);
+                    return;
+                } else {
+                    app->ui.kb_target = KB_TARGET_NONE;
+                    app->ui.dirty = true;
+                    app->ui.needs_full_refresh = true;
+                }
+            } else if (strcmp(ev->value, "Escape") == 0) {
+                app->ui.kb_target = KB_TARGET_NONE;
+                app->ui.dirty = true;
+                app->ui.needs_full_refresh = true;
+            }
+        }
+    }
+    pthread_mutex_unlock(&app->state_mu);
+}
+
+static void sync_svkbd_state(app_ctx_t *app, int sw, int sh, bool want_kb) {
+    bool is_vis = svkbd_bridge_is_visible(app->svkbd);
+    if (want_kb && !is_vis) {
+        surf_input_set_grab(app->inp, false);
+        svkbd_bridge_show(app->svkbd, sw, sh, CHROME_KB_HEIGHT);
+    } else if (!want_kb && is_vis) {
+        svkbd_bridge_hide(app->svkbd);
+        surf_input_set_grab(app->inp, true);
+        surf_disp_invalidate_rect(app->disp, 0, sh - CHROME_KB_HEIGHT - CHROME_KB_STRIP_H,
+                                  sw, CHROME_KB_HEIGHT + CHROME_KB_STRIP_H);
+        surf_disp_commit(app->disp, SURF_REFRESH_FULL);
+    }
+}
+
 int main(int argc, char **argv) {
     const char *data_dir = (argc > 1 && argv[1][0]) ? argv[1] : SURF_DEFAULT_DATA_DIR;
 
@@ -669,6 +803,7 @@ int main(int argc, char **argv) {
     int sh = surf_disp_height(app.disp);
 
     app.inp = surf_input_open(sw, sh, true);
+    app.svkbd = svkbd_bridge_create();
     chrome_ui_init(&app.ui, sw, sh, &app.cfg);
 
     app.dec = surf_decoder_create(app.cfg.display_mode != SURF_DISPLAY_CRISP,
@@ -687,6 +822,7 @@ int main(int argc, char **argv) {
     surf_disp_clear(app.disp, 0xFF);
     chrome_ui_render(&app.ui, app.disp, &app.cfg);
     surf_disp_full_refresh(app.disp);
+    sync_svkbd_state(&app, sw, sh, app.ui.kb_target != KB_TARGET_NONE);
 
     /* Allocate single reusable frame copy buffer (max 1236 * 1648 = 2MB) */
     size_t frame_cap = (size_t)sw * (size_t)sh;
@@ -728,6 +864,15 @@ int main(int argc, char **argv) {
             }
         }
 
+        /* Poll svkbd-mobile-intl stdout pipe for real keyboard input */
+        if (svkbd_bridge_is_visible(app.svkbd)) {
+            svkbd_event_t kbevs[16];
+            int nk = svkbd_bridge_poll(app.svkbd, kbevs, 16);
+            for (int i = 0; i < nk; i++) {
+                handle_svkbd_event(&app, &kbevs[i]);
+            }
+        }
+
         uint64_t now = mono_ms();
         bool have_new_video = false;
         surf_decoded_frame_t meta;
@@ -751,11 +896,21 @@ int main(int argc, char **argv) {
         uint64_t cur_conn_gen = app.conn_gen;
         pthread_mutex_unlock(&app.state_mu);
 
+        bool kb_open = (ui_snap.kb_target != KB_TARGET_NONE);
+        bool kb_was_open = svkbd_bridge_is_visible(app.svkbd);
+        if (kb_open != kb_was_open) {
+            if (!kb_open) {
+                /* Hide svkbd first so the full-screen refresh reclaims bottom 460px */
+                sync_svkbd_state(&app, sw, sh, false);
+            }
+        }
+        int fb_max_y = kb_open ? (sh - CHROME_KB_HEIGHT) : sh;
+
         int vx, vy, vw, vh;
         chrome_ui_viewport_rect(&ui_snap, &vx, &vy, &vw, &vh);
 
         /* Always composite opaque background (cached web frame or solid white)
-         * before drawing Chrome UI so menus & keyboards never appear transparent
+         * before drawing Chrome UI so menus never appear transparent
          * or leave ghosted pixels behind when closed. */
         if (ui_dirty || have_new_video) {
             if (!ui_snap.pairing_open && !ui_snap.tabs_open) {
@@ -769,26 +924,32 @@ int main(int argc, char **argv) {
             chrome_ui_render(&ui_snap, app.disp, &cfg_snap);
         }
 
-        /* Strict E-Ink Refresh Policy:
-         * - Keyboard, App Menu, Refresh Popup, Tabs, Pairing -> FULL GC16 refresh (zero ghosting)
-         * - Crisp Mode   -> flashing GC16 on every viewport change (zero stuck text)
-         * - Fast 2x Mode -> A2 (+ optional Bayer dither) on motion, GC16 settle when still
+        /* Strict E-Ink Refresh Policy (clipped above svkbd when open):
+         * - App Menu, Refresh Popup, Tabs, Pairing transitions -> FULL GC16 refresh
+         * - Keystrokes & toolbar updates -> Lab126 Regal (REAGL, zero flash)
+         * - Crisp Mode   -> Lab126 Regal (REAGL), periodic GC16 flash every N updates
+         * - Fast 2x Mode -> A2 (+ optional Bayer dither) on motion, REAGL settle when still
          * - YouTube Mode -> zero-throttle A2 (+ Bayer dither), periodic flash every N sec,
-         *                   and automatic GC16 static settle once video/page is still */
+         *                   and automatic REAGL static settle once video/page is still */
         bool actively_moving = (now - last_motion_ms) < 320;
         uint64_t since_commit = now - last_commit_ms;
         bool overlay_open = ui_snap.menu_open || ui_snap.refresh_menu_open ||
                             ui_snap.tabs_open || ui_snap.pairing_open;
 
         if (ui_full_req) {
-            surf_disp_full_refresh(app.disp);
+            if (kb_open) {
+                surf_disp_invalidate_rect(app.disp, 0, 0, sw, fb_max_y);
+                surf_disp_commit_clipped(app.disp, SURF_REFRESH_FULL, fb_max_y);
+            } else {
+                surf_disp_full_refresh(app.disp);
+            }
             last_commit_ms = now;
             last_yt_flash_ms = now;
             need_settle_gc16 = false;
         } else if (ui_tapped || ui_dirty) {
             /* Keystrokes & toolbar updates use Lab126 REAGL (crisp, zero black flash);
              * major overlay transitions already set ui_full_req above. */
-            if (surf_disp_commit(app.disp, SURF_REFRESH_REAGL)) {
+            if (surf_disp_commit_clipped(app.disp, SURF_REFRESH_REAGL, fb_max_y)) {
                 last_commit_ms = now;
                 need_settle_gc16 = false;
             }
@@ -805,12 +966,12 @@ int main(int argc, char **argv) {
 
                 if (due_yt_flash) {
                     surf_disp_invalidate_rect(app.disp, vx, vy, vw, vh);
-                    surf_disp_commit(app.disp, SURF_REFRESH_FULL);
+                    surf_disp_commit_clipped(app.disp, SURF_REFRESH_FULL, fb_max_y);
                     last_commit_ms = now;
                     last_yt_flash_ms = now;
                     last_video_change_ms = now;
                     need_settle_gc16 = false;
-                } else if (surf_disp_commit(app.disp, fast_rk)) {
+                } else if (surf_disp_commit_clipped(app.disp, fast_rk, fb_max_y)) {
                     last_commit_ms = now;
                     last_video_change_ms = now;
                     need_settle_gc16 = true;
@@ -829,7 +990,7 @@ int main(int argc, char **argv) {
                         rk = SURF_REFRESH_FULL;
                         quality_commits = 0;
                     }
-                    if (surf_disp_commit(app.disp, rk)) {
+                    if (surf_disp_commit_clipped(app.disp, rk, fb_max_y)) {
                         last_commit_ms = now;
                         last_video_change_ms = now;
                         need_settle_gc16 = false;
@@ -851,7 +1012,7 @@ int main(int argc, char **argv) {
                             quality_commits = 0;
                         }
                     }
-                    if (surf_disp_commit(app.disp, rk)) {
+                    if (surf_disp_commit_clipped(app.disp, rk, fb_max_y)) {
                         last_commit_ms = now;
                         last_video_change_ms = now;
                         need_settle_gc16 = (rk == fast_rk);
@@ -867,9 +1028,14 @@ int main(int argc, char **argv) {
             /* Everything is still: upgrade dithered A2 viewport using Lab126 Regal (no black flash!) */
             need_settle_gc16 = false;
             surf_disp_invalidate_rect(app.disp, vx, vy, vw, vh);
-            surf_disp_commit(app.disp, SURF_REFRESH_REAGL);
+            surf_disp_commit_clipped(app.disp, SURF_REFRESH_REAGL, fb_max_y);
             last_commit_ms = now;
             last_yt_flash_ms = now;
+        }
+
+        if (kb_open && !kb_was_open) {
+            /* Spawn svkbd AFTER FBInk finishes drawing the upper canvas so it sits cleanly on top */
+            sync_svkbd_state(&app, sw, sh, true);
         }
 
         /* Periodic media-stats heartbeat (~2s) for Surf adaptive encoder */
@@ -890,6 +1056,7 @@ int main(int argc, char **argv) {
     }
 
     /* Clean shutdown */
+    svkbd_bridge_destroy(app.svkbd);
     pthread_mutex_lock(&app.state_mu);
     if (app.ws) surf_ws_shutdown(app.ws);
     pthread_mutex_unlock(&app.state_mu);

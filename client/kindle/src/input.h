@@ -26,6 +26,7 @@ typedef struct surf_input surf_input_t;
 
 /* Auto-discovers Kindle PW5 multitouch evdev device & grabs it exclusively (EVIOCGRAB). */
 surf_input_t *surf_input_open(int screen_w, int screen_h, bool grab_exclusive);
+void surf_input_set_grab(surf_input_t *inp, bool grab);
 void surf_input_close(surf_input_t *inp);
 
 /* Non-blocking / timed poll (timeout_ms). Returns number of events written (0..max_events). */

@@ -9,8 +9,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define CHROME_BAR_HEIGHT   124
-#define CHROME_KB_HEIGHT    460
+#define CHROME_BAR_HEIGHT     124
+#define CHROME_KB_HEIGHT      460
+#define CHROME_KB_STRIP_H     56
 
 typedef enum chrome_kb_target {
     KB_TARGET_NONE = 0,

@@ -59,7 +59,7 @@ void chrome_ui_viewport_rect(const chrome_ui_state_t *ui,
     *w = ui->screen_w;
     *h = ui->screen_h - CHROME_BAR_HEIGHT;
     if (ui->kb_target == KB_TARGET_PAGE) {
-        *h -= CHROME_KB_HEIGHT;
+        *h -= (CHROME_KB_HEIGHT + CHROME_KB_STRIP_H);
     }
 }
 
@@ -261,7 +261,7 @@ static void draw_pairing_modal(const chrome_ui_state_t *ui, surf_display_t *d,
                                const surf_kindle_config_t *cfg) {
     int y0 = CHROME_BAR_HEIGHT;
     int w = ui->screen_w;
-    int avail_h = ui->screen_h - y0 - (ui->kb_target != KB_TARGET_NONE ? CHROME_KB_HEIGHT : 0);
+    int avail_h = ui->screen_h - y0 - (ui->kb_target != KB_TARGET_NONE ? (CHROME_KB_HEIGHT + CHROME_KB_STRIP_H) : 0);
     surf_disp_fill_rect(d, 0, y0, w, avail_h, 0xF0);
 
     int cw = w - 96;
@@ -351,90 +351,30 @@ static void draw_pairing_modal(const chrome_ui_state_t *ui, surf_display_t *d,
     }
 }
 
-/* --- On-Screen QWERTY Keyboard --- */
+/* --- Header strip drawn just above the X11 svkbd-mobile-intl window --- */
 
-static const char *KB_ROW1_LO = "qwertyuiop";
-static const char *KB_ROW1_HI = "QWERTYUIOP";
-static const char *KB_ROW1_SY = "1234567890";
-
-static const char *KB_ROW2_LO = "asdfghjkl";
-static const char *KB_ROW2_HI = "ASDFGHJKL";
-static const char *KB_ROW2_SY = "@#$%&-+()";
-
-static const char *KB_ROW3_LO = "zxcvbnm";
-static const char *KB_ROW3_HI = "ZXCVBNM";
-static const char *KB_ROW3_SY = ":;!?_=\"";
-
-static void draw_key(surf_display_t *d, int x, int y, int w, int h,
-                     const char *label, bool dark) {
-    surf_disp_fill_round_rect(d, x, y, w, h, 12, dark ? 0x20 : 0xFF);
-    surf_disp_stroke_round_rect(d, x, y, w, h, 12, 3, 0x10);
-    int sc = (strlen(label) <= 2) ? 3 : 2;
-    int tw = surf_disp_measure_text(label, sc);
-    int th = 8 * sc;
-    surf_disp_draw_text(d, x + (w - tw) / 2, y + (h - th) / 2, label, sc,
-                        dark ? 0xFF : 0x00, w - 8);
-}
-
-static void draw_keyboard(const chrome_ui_state_t *ui, surf_display_t *d) {
-    int y0 = ui->screen_h - CHROME_KB_HEIGHT;
+static void draw_kb_strip(const chrome_ui_state_t *ui, surf_display_t *d) {
+    int y0 = ui->screen_h - CHROME_KB_HEIGHT - CHROME_KB_STRIP_H;
     int w = ui->screen_w;
-    surf_disp_fill_rect(d, 0, y0, w, CHROME_KB_HEIGHT, 0xC8);
-    surf_disp_fill_rect(d, 0, y0, w, 4, 0x10);
+    surf_disp_fill_rect(d, 0, y0, w, CHROME_KB_STRIP_H, 0xE6);
+    surf_disp_fill_rect(d, 0, y0, w, 3, 0x10);
+    surf_disp_fill_rect(d, 0, y0 + CHROME_KB_STRIP_H - 2, w, 2, 0x10);
 
-    /* Top strip (56px): Hint + Hide KB */
-    const char *hint = "Keyboard";
-    if (ui->kb_target == KB_TARGET_OMNIBOX) hint = "URL / Search";
-    else if (ui->kb_target == KB_TARGET_PAGE) hint = "Page Input";
-    else if (ui->kb_target == KB_TARGET_PAIR_HOST) hint = "Host IP";
-    else if (ui->kb_target == KB_TARGET_PAIR_PORT) hint = "Host Port";
-    else if (ui->kb_target == KB_TARGET_PAIR_CODE) hint = "6-Digit Code";
-    surf_disp_draw_text(d, 28, y0 + 16, hint, 3, 0x30, 500);
-    draw_key(d, w - 180, y0 + 8, 160, 42, "Hide", false);
+    const char *hint = "svkbd Keyboard";
+    if (ui->kb_target == KB_TARGET_OMNIBOX) hint = "URL / Search (svkbd)";
+    else if (ui->kb_target == KB_TARGET_PAGE) hint = "Page Input (svkbd)";
+    else if (ui->kb_target == KB_TARGET_PAIR_HOST) hint = "Host IP (svkbd)";
+    else if (ui->kb_target == KB_TARGET_PAIR_PORT) hint = "Host Port (svkbd)";
+    else if (ui->kb_target == KB_TARGET_PAIR_CODE) hint = "6-Digit Code (svkbd)";
+    surf_disp_draw_text(d, 24, y0 + 16, hint, 3, 0x10, w - 420);
 
-    const char *r1 = ui->kb_symbols ? KB_ROW1_SY : (ui->kb_shift ? KB_ROW1_HI : KB_ROW1_LO);
-    const char *r2 = ui->kb_symbols ? KB_ROW2_SY : (ui->kb_shift ? KB_ROW2_HI : KB_ROW2_LO);
-    const char *r3 = ui->kb_symbols ? KB_ROW3_SY : (ui->kb_shift ? KB_ROW3_HI : KB_ROW3_LO);
-
-    int kh = 84;
-    int gap = 10;
-    int ry = y0 + 64;
-
-    /* Row 1: 10 keys */
-    int kw1 = (w - gap * 11) / 10;
-    for (int i = 0; i < 10; i++) {
-        char s[2] = {r1[i], '\0'};
-        draw_key(d, gap + i * (kw1 + gap), ry, kw1, kh, s, false);
+    if (ui->kb_target == KB_TARGET_OMNIBOX) {
+        surf_disp_fill_round_rect(d, w - 360, y0 + 6, 140, CHROME_KB_STRIP_H - 12, 12, 0x10);
+        surf_disp_draw_text(d, w - 314, y0 + 16, "GO", 3, 0xFF, 80);
     }
-
-    /* Row 2: 9 keys centered */
-    ry += kh + 14;
-    int off2 = (w - (9 * kw1 + 8 * gap)) / 2;
-    for (int i = 0; i < 9; i++) {
-        char s[2] = {r2[i], '\0'};
-        draw_key(d, off2 + i * (kw1 + gap), ry, kw1, kh, s, false);
-    }
-
-    /* Row 3: [SHFT] + 7 keys + [DEL] */
-    ry += kh + 14;
-    int sp_w = (w - (7 * kw1 + 10 * gap)) / 2;
-    draw_key(d, gap, ry, sp_w, kh, ui->kb_shift ? "SHFT*" : "SHFT", ui->kb_shift);
-    int r3_x = gap + sp_w + gap;
-    for (int i = 0; i < 7; i++) {
-        char s[2] = {r3[i], '\0'};
-        draw_key(d, r3_x + i * (kw1 + gap), ry, kw1, kh, s, false);
-    }
-    draw_key(d, r3_x + 7 * (kw1 + gap), ry, sp_w, kh, "DEL", true);
-
-    /* Row 4: [?123] [/] [.] [ SPACE ] [.com] [ GO ] */
-    ry += kh + 14;
-    int x = gap;
-    draw_key(d, x, ry, 148, kh, ui->kb_symbols ? "ABC" : "?123", true); x += 158;
-    draw_key(d, x, ry, 92, kh, "/", false); x += 102;
-    draw_key(d, x, ry, 92, kh, ".", false); x += 102;
-    draw_key(d, x, ry, 420, kh, "SPACE", false); x += 430;
-    draw_key(d, x, ry, 148, kh, ".com", false); x += 158;
-    draw_key(d, x, ry, w - x - gap, kh, "GO", true);
+    surf_disp_fill_round_rect(d, w - 200, y0 + 6, 180, CHROME_KB_STRIP_H - 12, 12, 0xFF);
+    surf_disp_stroke_round_rect(d, w - 200, y0 + 6, 180, CHROME_KB_STRIP_H - 12, 12, 3, 0x10);
+    surf_disp_draw_text(d, w - 168, y0 + 16, "Hide", 3, 0x00, 120);
 }
 
 static void draw_refresh_popup(const chrome_ui_state_t *ui, surf_display_t *d,
@@ -523,133 +463,11 @@ void chrome_ui_render(const chrome_ui_state_t *ui, surf_display_t *disp,
         draw_overflow_menu(ui, disp, cfg);
     }
     if (ui->kb_target != KB_TARGET_NONE) {
-        draw_keyboard(ui, disp);
+        draw_kb_strip(ui, disp);
     }
 }
 
 /* --- Touch Handling --- */
-
-static void append_to_buf(char *buf, size_t cap, const char *s) {
-    size_t len = strlen(buf);
-    size_t slen = strlen(s);
-    if (len + slen + 1 < cap) {
-        memcpy(buf + len, s, slen + 1);
-    }
-}
-
-static void pop_from_buf(char *buf) {
-    size_t len = strlen(buf);
-    if (len > 0) buf[len - 1] = '\0';
-}
-
-static void kb_emit_text(chrome_ui_state_t *ui, const char *txt, chrome_action_t *act) {
-    if (ui->kb_target == KB_TARGET_OMNIBOX) {
-        append_to_buf(ui->omnibox_buf, sizeof(ui->omnibox_buf), txt);
-    } else if (ui->kb_target == KB_TARGET_PAIR_HOST) {
-        append_to_buf(ui->pair_host_buf, sizeof(ui->pair_host_buf), txt);
-    } else if (ui->kb_target == KB_TARGET_PAIR_PORT) {
-        append_to_buf(ui->pair_port_buf, sizeof(ui->pair_port_buf), txt);
-    } else if (ui->kb_target == KB_TARGET_PAIR_CODE) {
-        append_to_buf(ui->pair_code_buf, sizeof(ui->pair_code_buf), txt);
-    } else if (ui->kb_target == KB_TARGET_PAGE) {
-        act->kind = CHROME_ACT_PAGE_KEY_TEXT;
-        snprintf(act->text, sizeof(act->text), "%s", txt);
-    }
-    if (ui->kb_shift) ui->kb_shift = false;
-    ui->dirty = true;
-}
-
-static bool handle_keyboard_tap(chrome_ui_state_t *ui, int px, int py, chrome_action_t *act) {
-    int y0 = ui->screen_h - CHROME_KB_HEIGHT;
-    int w = ui->screen_w;
-    if (py < y0) return false;
-
-    /* Hide button */
-    if (pt_in(px, py, w - 200, y0, 200, 60)) {
-        ui->kb_target = KB_TARGET_NONE;
-        ui->dirty = true;
-        ui->needs_full_refresh = true;
-        return true;
-    }
-
-    const char *r1 = ui->kb_symbols ? KB_ROW1_SY : (ui->kb_shift ? KB_ROW1_HI : KB_ROW1_LO);
-    const char *r2 = ui->kb_symbols ? KB_ROW2_SY : (ui->kb_shift ? KB_ROW2_HI : KB_ROW2_LO);
-    const char *r3 = ui->kb_symbols ? KB_ROW3_SY : (ui->kb_shift ? KB_ROW3_HI : KB_ROW3_LO);
-
-    int kh = 84, gap = 10;
-    int kw1 = (w - gap * 11) / 10;
-    int ry1 = y0 + 64;
-    int ry2 = ry1 + kh + 14;
-    int ry3 = ry2 + kh + 14;
-    int ry4 = ry3 + kh + 14;
-
-    if (py >= ry1 && py < ry1 + kh) {
-        int idx = (px - gap) / (kw1 + gap);
-        if (idx >= 0 && idx < 10) {
-            char s[2] = {r1[idx], '\0'};
-            kb_emit_text(ui, s, act);
-        }
-        return true;
-    }
-    if (py >= ry2 && py < ry2 + kh) {
-        int off2 = (w - (9 * kw1 + 8 * gap)) / 2;
-        int idx = (px - off2) / (kw1 + gap);
-        if (idx >= 0 && idx < 9) {
-            char s[2] = {r2[idx], '\0'};
-            kb_emit_text(ui, s, act);
-        }
-        return true;
-    }
-    if (py >= ry3 && py < ry3 + kh) {
-        int sp_w = (w - (7 * kw1 + 10 * gap)) / 2;
-        int r3_x = gap + sp_w + gap;
-        if (px < r3_x) {
-            ui->kb_shift = !ui->kb_shift;
-            ui->dirty = true;
-        } else if (px >= r3_x + 7 * (kw1 + gap)) {
-            if (ui->kb_target == KB_TARGET_OMNIBOX) pop_from_buf(ui->omnibox_buf);
-            else if (ui->kb_target == KB_TARGET_PAIR_HOST) pop_from_buf(ui->pair_host_buf);
-            else if (ui->kb_target == KB_TARGET_PAIR_PORT) pop_from_buf(ui->pair_port_buf);
-            else if (ui->kb_target == KB_TARGET_PAIR_CODE) pop_from_buf(ui->pair_code_buf);
-            else if (ui->kb_target == KB_TARGET_PAGE) act->kind = CHROME_ACT_PAGE_KEY_BACKSPACE;
-            ui->dirty = true;
-        } else {
-            int idx = (px - r3_x) / (kw1 + gap);
-            if (idx >= 0 && idx < 7) {
-                char s[2] = {r3[idx], '\0'};
-                kb_emit_text(ui, s, act);
-            }
-        }
-        return true;
-    }
-    if (py >= ry4 && py < ry4 + kh) {
-        int x = gap;
-        if (px < x + 158) { ui->kb_symbols = !ui->kb_symbols; ui->dirty = true; return true; }
-        x += 158;
-        if (px < x + 102) { kb_emit_text(ui, "/", act); return true; }
-        x += 102;
-        if (px < x + 102) { kb_emit_text(ui, ".", act); return true; }
-        x += 102;
-        if (px < x + 430) { kb_emit_text(ui, " ", act); return true; }
-        x += 430;
-        if (px < x + 158) { kb_emit_text(ui, ".com", act); return true; }
-
-        /* GO / Enter */
-        if (ui->kb_target == KB_TARGET_OMNIBOX) {
-            act->kind = CHROME_ACT_NAVIGATE;
-            snprintf(act->text, sizeof(act->text), "%s", ui->omnibox_buf);
-            ui->kb_target = KB_TARGET_NONE;
-            ui->dirty = true;
-        } else if (ui->kb_target == KB_TARGET_PAGE) {
-            act->kind = CHROME_ACT_PAGE_KEY_ENTER;
-        } else {
-            ui->kb_target = KB_TARGET_NONE;
-            ui->dirty = true;
-        }
-        return true;
-    }
-    return true;
-}
 
 bool chrome_ui_handle_touch(chrome_ui_state_t *ui,
                             const surf_touch_event_t *ev,
@@ -659,12 +477,28 @@ bool chrome_ui_handle_touch(chrome_ui_state_t *ui,
     int py = ev->y;
     int w = ui->screen_w;
 
-    /* Keyboard intercepts all touches in its region */
-    if (ui->kb_target != KB_TARGET_NONE && py >= ui->screen_h - CHROME_KB_HEIGHT) {
-        if (ev->phase == SURF_TOUCH_DOWN) {
-            handle_keyboard_tap(ui, px, py, out_action);
+    /* When svkbd is visible, ignore touches inside its X11 region so Xorg handles them */
+    if (ui->kb_target != KB_TARGET_NONE) {
+        int strip_y = ui->screen_h - CHROME_KB_HEIGHT - CHROME_KB_STRIP_H;
+        if (py >= ui->screen_h - CHROME_KB_HEIGHT) {
+            return true;
         }
-        return true;
+        if (py >= strip_y) {
+            if (ev->phase == SURF_TOUCH_DOWN) {
+                if (px >= w - 210) {
+                    ui->kb_target = KB_TARGET_NONE;
+                    ui->dirty = true;
+                    ui->needs_full_refresh = true;
+                } else if (ui->kb_target == KB_TARGET_OMNIBOX && px >= w - 370) {
+                    out_action->kind = CHROME_ACT_NAVIGATE;
+                    snprintf(out_action->text, sizeof(out_action->text), "%s", ui->omnibox_buf);
+                    ui->kb_target = KB_TARGET_NONE;
+                    ui->dirty = true;
+                    ui->needs_full_refresh = true;
+                }
+            }
+            return true;
+        }
     }
 
     /* Top Chrome Toolbar intercepts y < CHROME_BAR_HEIGHT */

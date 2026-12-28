@@ -33,6 +33,7 @@ add_executable(surf-kindle
     src/display.c
     src/input.c
     src/chrome_ui.c
+    src/svkbd_bridge.c
 )
 
 target_include_directories(surf-kindle PRIVATE
